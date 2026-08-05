@@ -1,0 +1,44 @@
+#!/system/bin/sh
+
+. /data/adb/modules/localsend_keepalive/cgi-lib.sh
+require_auth
+
+SCHED_CFG="$DATA_DIR/schedule.conf"
+
+if [ "$REQUEST_METHOD" = 'GET' ]; then
+  send_json_header
+  if [ -f "$SCHED_CFG" ]; then
+    en=$(grep '^SCHEDULE_ENABLED=' "$SCHED_CFG" | cut -d= -f2)
+    st=$(grep '^SCHEDULE_START=' "$SCHED_CFG" | cut -d= -f2)
+    ed=$(grep '^SCHEDULE_END=' "$SCHED_CFG" | cut -d= -f2)
+    [ "$en" = "true" ] && en="true" || en="false"
+    printf '{"ok":true,"enabled":%s,"start":"%s","end":"%s"}\n' "$en" "$st" "$ed"
+  else
+    printf '{"ok":true,"enabled":false,"start":"08:00","end":"23:00"}\n'
+  fi
+elif [ "$REQUEST_METHOD" = 'POST' ]; then
+  body=$(read_request_body)
+  en="false"
+  st=""
+  ed=""
+  old_ifs=$IFS
+  IFS='&'
+  set -- $body
+  IFS=$old_ifs
+  for pair in "$@"; do
+    key=${pair%%=*}
+    encoded=${pair#*=}
+    value=$(decode_form_value "$encoded")
+    [ "$key" = "enabled" ] && [ "$value" = "true" ] && en="true"
+    [ "$key" = "start" ] && st="$value"
+    [ "$key" = "end" ] && ed="$value"
+  done
+  [ -z "$st" ] && st="08:00"
+  [ -z "$ed" ] && ed="23:00"
+  printf 'SCHEDULE_ENABLED=%s\nSCHEDULE_START=%s\nSCHEDULE_END=%s\n' "$en" "$st" "$ed" > "$SCHED_CFG"
+  send_json_header
+  printf '{"ok":true,"enabled":%s,"start":"%s","end":"%s"}\n' \
+    "$([ "$en" = "true" ] && echo true || echo false)" "$st" "$ed"
+else
+  fail_json '405 Method Not Allowed' 'method_not_allowed'
+fi

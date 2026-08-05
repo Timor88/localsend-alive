@@ -1,0 +1,11 @@
+#!/system/bin/sh
+
+. /data/adb/modules/localsend_keepalive/cgi-lib.sh
+require_auth
+
+send_text_header
+if [ -f "$LOG" ]; then
+  tail -50 "$LOG"
+else
+  printf '(no log file)\n'
+fi

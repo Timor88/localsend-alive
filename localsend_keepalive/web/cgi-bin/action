@@ -1,0 +1,52 @@
+#!/system/bin/sh
+
+. /data/adb/modules/localsend_keepalive/cgi-lib.sh
+require_auth
+
+[ "$REQUEST_METHOD" = 'POST' ] || fail_json '405 Method Not Allowed' 'method_not_allowed'
+
+body=$(read_request_body)
+action=''
+
+old_ifs=$IFS
+IFS='&'
+set -- $body
+IFS=$old_ifs
+for pair in "$@"; do
+  key=${pair%%=*}
+  encoded=${pair#*=}
+  value=$(decode_form_value "$encoded")
+  [ "$key" = action ] && action=$value
+done
+
+PIDFILE="$DATA_DIR/heartbeat.pid"
+MODDIR=/data/adb/modules/localsend_keepalive
+
+case "$action" in
+  start)
+    if [ -f "$PIDFILE" ]; then
+      pid=$(cat "$PIDFILE")
+      kill -0 "$pid" 2>/dev/null && {
+        send_json_header
+        printf '{"ok":true,"action":"start","message":"already running","pid":%s}\n' "$pid"
+        exit 0
+      }
+    fi
+    nohup sh "$MODDIR/heartbeat.sh" >/dev/null 2>&1 &
+    printf '%s\n' "$!" > "$PIDFILE"
+    send_json_header
+    printf '{"ok":true,"action":"start","message":"daemon started","pid":%s}\n' "$!"
+    ;;
+  stop)
+    if [ -f "$PIDFILE" ]; then
+      pid=$(cat "$PIDFILE")
+      kill "$pid" 2>/dev/null
+      rm -f "$PIDFILE"
+    fi
+    send_json_header
+    printf '{"ok":true,"action":"stop","message":"daemon stopped"}\n'
+    ;;
+  *)
+    fail_json '400 Bad Request' 'unknown_action'
+    ;;
+esac

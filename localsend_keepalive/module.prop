@@ -1,0 +1,6 @@
+id=localsend_keepalive
+name=LocalSend Keepalive
+version=v5
+versionCode=5
+author=ty
+description=Keep LocalSend server alive with auto-accept, web control panel at :58080 (token auth). Logs to /data/adb/localsend_keepalive.log

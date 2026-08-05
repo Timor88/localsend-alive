@@ -1,0 +1,68 @@
+#!/system/bin/sh
+
+. /data/adb/modules/localsend_keepalive/cgi-lib.sh
+require_auth
+
+PIDFILE="$DATA_DIR/heartbeat.pid"
+WEB_PIDFILE="$DATA_DIR/httpd.pid"
+SCHED_CFG="$DATA_DIR/schedule.conf"
+WEB_PORT=58080
+
+daemon_running=false
+daemon_pid=""
+if [ -f "$PIDFILE" ]; then
+  daemon_pid=$(cat "$PIDFILE")
+  kill -0 "$daemon_pid" 2>/dev/null && daemon_running=true
+fi
+
+app_running=false
+app_pid=$(pidof $PKG 2>/dev/null)
+[ -n "$app_pid" ] && app_running=true
+
+port=false
+port_listening && port=true
+
+doze=false
+dumpsys deviceidle whitelist 2>/dev/null | grep -q localsend && doze=true
+
+bg_op=$(cmd appops get $PKG RUN_IN_BACKGROUND 2>/dev/null | tr -d '\n')
+any_op=$(cmd appops get $PKG RUN_ANY_IN_BACKGROUND 2>/dev/null | tr -d '\n')
+
+sched_enabled=false
+sched_start=""
+sched_end=""
+sched_active=false
+if [ -f "$SCHED_CFG" ]; then
+  sched_enabled=$(grep '^SCHEDULE_ENABLED=' "$SCHED_CFG" | cut -d= -f2)
+  sched_start=$(grep '^SCHEDULE_START=' "$SCHED_CFG" | cut -d= -f2)
+  sched_end=$(grep '^SCHEDULE_END=' "$SCHED_CFG" | cut -d= -f2)
+  if [ "$sched_enabled" = "true" ] && [ -n "$sched_start" ] && [ -n "$sched_end" ]; then
+    now=$(date +%H:%M)
+    if [ "$sched_start" \< "$sched_end" ]; then
+      [ "$now" \> "$sched_start" ] && [ "$now" \< "$sched_end" ] && sched_active=true
+    else
+      { [ "$now" \> "$sched_start" ] || [ "$now" \< "$sched_end" ]; } && sched_active=true
+    fi
+  fi
+fi
+
+web_running=false
+web_pid=""
+if [ -f "$WEB_PIDFILE" ]; then
+  web_pid=$(cat "$WEB_PIDFILE")
+  kill -0 "$web_pid" 2>/dev/null && web_running=true
+fi
+
+send_json_header
+printf '{'
+printf '"ok":true,'
+printf '"time":"%s",' "$(date '+%Y-%m-%d %H:%M:%S')"
+printf '"portListening":%s,' "$port"
+printf '"daemon":{"running":%s,"pid":"%s"},' "$daemon_running" "$daemon_pid"
+printf '"app":{"running":%s,"pid":"%s"},' "$app_running" "$app_pid"
+printf '"dozeWhitelist":%s,' "$doze"
+printf '"appops":{"RUN_IN_BACKGROUND":"%s","RUN_ANY_IN_BACKGROUND":"%s"},' "$bg_op" "$any_op"
+printf '"webServer":{"running":%s,"pid":"%s","port":%s},' "$web_running" "$web_pid" "$WEB_PORT"
+printf '"schedule":{"enabled":%s,"start":"%s","end":"%s","active":%s}' \
+  "$([ "$sched_enabled" = "true" ] && echo true || echo false)" "$sched_start" "$sched_end" "$sched_active"
+printf '}\n'

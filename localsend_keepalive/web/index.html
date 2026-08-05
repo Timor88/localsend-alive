@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LocalSend Keepalive</title>
+<style>
+:root {
+  --bg: #0f1117;
+  --surface: #181b24;
+  --surface-alt: #1e2130;
+  --text: #d4d6dc;
+  --muted: #7c808e;
+  --line: #272a36;
+  --accent: #4da6e8;
+  --accent-soft: rgba(77,166,232,.12);
+  --good: #34d399;
+  --warn: #fbbf24;
+  --bad: #f87171;
+  --radius: 8px;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color-scheme: dark;
+}
+*,*::before,*::after { box-sizing:border-box; margin:0; padding:0 }
+html { background: var(--bg); }
+body { margin: 0; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5; }
+h1 { font-size: 1.2rem; font-weight: 700; color: #fff; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; margin-bottom: 14px; }
+.card h2 { font-size: .92rem; font-weight: 700; color: #fff; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
+.row { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; font-size: .85rem; }
+.row .label { color: var(--muted); }
+.row .value { font-family: ui-monospace, SFMono-Regular, monospace; font-size: .82rem; }
+.status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; flex-shrink: 0; }
+.dot-on { background: var(--good); box-shadow: 0 0 6px rgba(52,211,153,.3); }
+.dot-off { background: var(--bad); box-shadow: 0 0 6px rgba(248,113,113,.3); }
+.controls { display: flex; gap: 10px; flex-wrap: wrap; }
+.btn { padding: 9px 20px; border: none; border-radius: 7px; font-size: .87rem; font-weight: 600; cursor: pointer; transition: opacity .15s; }
+.btn:active { opacity: .7; }
+.btn:disabled { opacity: .4; cursor: not-allowed; }
+.btn-start { background: var(--good); color: #0f1117; }
+.btn-stop { background: var(--bad); color: #fff; }
+.btn-save { background: var(--accent); color: #fff; }
+.form-group { margin-bottom: 10px; }
+.form-group label { display: block; font-size: .82rem; color: var(--muted); margin-bottom: 4px; }
+input[type=time] {
+  background: var(--surface-alt); color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; padding: 7px 10px; font-size: .88rem; width: 125px;
+}
+.checkbox-group { display: flex; align-items: center; gap: 8px; }
+.checkbox-group label { margin-bottom: 0; cursor: pointer; }
+input[type=checkbox] { accent-color: var(--accent); }
+.schedule-status { display: inline-block; font-size: .8rem; padding: 3px 10px; border-radius: 4px; margin-top: 4px; }
+.sched-active { background: rgba(52,211,153,.15); color: var(--good); }
+.sched-inactive { background: var(--surface-alt); color: var(--muted); }
+.log-panel { background: #0a0b10; border-radius: 6px; padding: 12px; font-family: ui-monospace, SFMono-Regular, monospace; font-size: .76rem; max-height: 320px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; color: #8b8f9e; line-height: 1.6; }
+.poll-info { text-align: right; font-size: .7rem; color: var(--muted); margin-top: 8px; }
+
+.login-card { max-width: 400px; margin: 40px auto; }
+.login-card input { width: 100%; background: var(--surface-alt); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 10px 14px; font-size: .9rem; font-family: ui-monospace, SFMono-Regular, monospace; }
+.login-card input:focus { outline: none; border-color: var(--accent); }
+.login-card .hint { color: var(--muted); font-size: .8rem; margin: 8px 0 0; }
+.login-card .hint code { background: var(--surface-alt); padding: 2px 6px; border-radius: 3px; font-size: .78rem; }
+
+header { padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; }
+header h1 { display: flex; align-items: center; gap: 8px; }
+.version { font-size: .72rem; color: var(--muted); }
+main { max-width: 720px; margin: 0 auto; padding: 0 16px 40px; }
+.error-toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: var(--bad); color: #fff; padding: 10px 20px; border-radius: 8px; font-size: .85rem; z-index: 999; display: none; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1><span style="color:var(--accent)">&#9642;</span> LocalSend Keepalive</h1>
+  <span class="version">v3</span>
+</header>
+
+<div id="error-toast" class="error-toast" onclick="this.style.display='none'"></div>
+<main>
+
+<div id="login-screen" class="card login-card">
+  <h2>Access Token Required</h2>
+  <div style="margin-bottom:12px">
+    <input type="text" id="token-input" placeholder="Paste token here" autocomplete="off">
+  </div>
+  <button class="btn btn-save" onclick="setToken()" style="width:100%">Connect</button>
+  <p class="hint">Get token via <code>su -c cat /data/adb/localsend_keepalive/web.token</code></p>
+</div>
+
+<div id="dashboard" style="display:none">
+
+<div class="card">
+  <h2>Status</h2>
+  <div class="row"><span class="label">Port 53317</span><span class="value" id="s-port">--</span></div>
+  <div class="row"><span class="label">Daemon</span><span class="value" id="s-daemon">--</span></div>
+  <div class="row"><span class="label">App Process</span><span class="value" id="s-app">--</span></div>
+  <div class="row"><span class="label">Doze Whitelist</span><span class="value" id="s-doze">--</span></div>
+  <div class="row"><span class="label">RUN_IN_BACKGROUND</span><span class="value" id="s-bg">--</span></div>
+  <div class="row"><span class="label">RUN_ANY_IN_BACKGROUND</span><span class="value" id="s-anybg">--</span></div>
+  <div class="row"><span class="label">Web Server</span><span class="value" id="s-web">--</span></div>
+  <div class="poll-info">refreshes every 5s <span id="poll-age"></span></div>
+</div>
+
+<div class="card">
+  <h2>Controls</h2>
+  <div class="controls">
+    <button class="btn btn-start" id="btn-start" onclick="doStart()">&#9654; Start Daemon</button>
+    <button class="btn btn-stop" id="btn-stop" onclick="doStop()">&#9632; Stop Daemon</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Schedule</h2>
+  <div class="checkbox-group" style="margin-bottom:8px">
+    <input type="checkbox" id="sched-enabled">
+    <label for="sched-enabled">Enable Schedule</label>
+  </div>
+  <div style="display:flex; gap:16px; flex-wrap:wrap">
+    <div class="form-group"><label for="sched-start">Start</label><input type="time" id="sched-start"></div>
+    <div class="form-group"><label for="sched-end">End</label><input type="time" id="sched-end"></div>
+  </div>
+  <div class="schedule-status sched-inactive" id="sched-status"></div>
+  <div style="margin-top:10px">
+    <button class="btn btn-save" id="btn-save" onclick="doSaveSchedule()">Save Schedule</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Log</h2>
+  <div class="log-panel" id="log-area">--</div>
+</div>
+
+</div>
+
+</main>
+
+<script>
+var token = '';
+var lastPoll = 0;
+var scheduleChanged = false;
+
+function dot(on) { return '<span class="status-dot '+(on?'dot-on':'dot-off')+'"></span>'; }
+
+function api(path, opts) {
+  opts = opts || {};
+  opts.headers = opts.headers || {};
+  opts.headers['X-KA-Token'] = token;
+  opts.cache = 'no-store';
+  return fetch(path, opts);
+}
+
+function toast(msg) {
+  var e = document.getElementById('error-toast');
+  e.textContent = msg; e.style.display = 'block';
+  setTimeout(function(){ e.style.display = 'none'; }, 3000);
+}
+
+function setToken() {
+  var val = document.getElementById('token-input').value.trim();
+  if (!val) return;
+  token = val;
+  localStorage.setItem('ls-keepalive-token', token);
+  initDashboard();
+}
+
+function initDashboard() {
+  document.getElementById('login-screen').style.display = 'none';
+  document.getElementById('dashboard').style.display = '';
+  pollStatus();
+  pollLogs();
+  setInterval(pollStatus, 5000);
+  setInterval(pollLogs, 10000);
+}
+
+function updateStatus(data) {
+  if (!data.ok) { toast('Status error: '+(data.error || 'unknown')); return; }
+  var s = data;
+  document.getElementById('s-port').innerHTML = dot(s.portListening) + (s.portListening ? 'Listening' : 'Not listening');
+  var d = s.daemon;
+  document.getElementById('s-daemon').innerHTML = dot(d.running) + (d.running ? 'Running (pid='+d.pid+')' : 'Stopped');
+  document.getElementById('btn-start').disabled = d.running;
+  document.getElementById('btn-stop').disabled = !d.running;
+  var a = s.app;
+  document.getElementById('s-app').innerHTML = dot(a.running) + (a.running ? 'Running (pid='+a.pid+')' : 'Stopped');
+  document.getElementById('s-doze').innerHTML = s.dozeWhitelist ? dot(true)+'Whitelisted' : dot(false)+'Not whitelisted';
+  document.getElementById('s-bg').textContent = s.appops.RUN_IN_BACKGROUND || '--';
+  document.getElementById('s-anybg').textContent = s.appops.RUN_ANY_IN_BACKGROUND || '--';
+  var w = s.webServer;
+  document.getElementById('s-web').innerHTML = dot(w.running) + (w.running ? 'Running (pid='+w.pid+')' : 'Stopped');
+
+  if (!scheduleChanged) {
+    var sc = s.schedule;
+    document.getElementById('sched-enabled').checked = sc.enabled;
+    document.getElementById('sched-start').value = sc.start || '08:00';
+    document.getElementById('sched-end').value = sc.end || '23:00';
+    var el = document.getElementById('sched-status');
+    if (sc.enabled) {
+      if (sc.active) { el.className = 'schedule-status sched-active'; el.textContent = 'Active ('+sc.start+' - '+sc.end+')'; }
+      else { el.className = 'schedule-status sched-inactive'; el.textContent = 'Inactive - outside window ('+sc.start+' - '+sc.end+')'; }
+    } else {
+      el.className = 'schedule-status sched-inactive'; el.textContent = 'Disabled';
+    }
+  }
+
+  var now = Date.now();
+  document.getElementById('poll-age').textContent = '(' + Math.round((now - lastPoll) / 1000) + 's ago)';
+  lastPoll = now;
+}
+
+function pollStatus() {
+  api('/cgi-bin/status').then(function(r) { return r.json(); }).then(updateStatus).catch(function() {});
+}
+
+function pollLogs() {
+  api('/cgi-bin/log').then(function(r) { return r.text(); }).then(function(text) {
+    var el = document.getElementById('log-area');
+    if (!text.trim()) { el.textContent = '(no log)'; return; }
+    el.textContent = text;
+    el.scrollTop = el.scrollHeight;
+  }).catch(function() {});
+}
+
+function doStart() {
+  document.getElementById('btn-start').disabled = true;
+  api('/cgi-bin/action', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: 'action=start' })
+    .then(function(r) { return r.json(); }).then(function(d) {
+      if (!d.ok) toast(d.error);
+      pollStatus(); pollLogs();
+    }).catch(function() { pollStatus(); });
+}
+
+function doStop() {
+  document.getElementById('btn-stop').disabled = true;
+  api('/cgi-bin/action', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: 'action=stop' })
+    .then(function(r) { return r.json(); }).then(function(d) {
+      if (!d.ok) toast(d.error);
+      pollStatus(); pollLogs();
+    }).catch(function() { pollStatus(); });
+}
+
+function doSaveSchedule() {
+  var en = document.getElementById('sched-enabled').checked;
+  var st = document.getElementById('sched-start').value;
+  var ed = document.getElementById('sched-end').value;
+  var btn = document.getElementById('btn-save');
+  btn.disabled = true;
+  var body = 'enabled='+(en?'true':'false')+'&start='+encodeURIComponent(st)+'&end='+encodeURIComponent(ed);
+  api('/cgi-bin/schedule', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: body })
+    .then(function(r) { return r.json(); }).then(function(d) {
+      if (d.ok) { scheduleChanged = false; pollStatus(); }
+      else toast('Save failed');
+      btn.disabled = false;
+    }).catch(function() { btn.disabled = false; });
+}
+
+document.getElementById('token-input').addEventListener('keydown', function(e) {
+  if (e.key === 'Enter') setToken();
+});
+
+(function() {
+  var saved = localStorage.getItem('ls-keepalive-token');
+  if (saved) {
+    token = saved;
+    document.getElementById('token-input').value = saved;
+  }
+  if (location.hash.slice(1)) {
+    token = location.hash.slice(1);
+    localStorage.setItem('ls-keepalive-token', token);
+  }
+  if (token) initDashboard();
+})();
+</script>
+</body>
+</html>
